@@ -8,10 +8,23 @@ const { positionals: [action, arg, ...extra] } = parseArgs({ allowPositionals: t
 const id = arg || (action === 'seed' ? randomUUID() : '');
 const validId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const title = 'GoodMem Rovo live test ' + id;
-const url = 'https://github.com/PAIR-Systems-Inc/goodmem-rovo?fixture=' + id;
+const legacyUrl = 'https://github.com/PAIR-Systems-Inc/goodmem-rovo?fixture=' + id;
 // The search marker occurs in the body only. Title and URL independently identify the result.
 const marker = 'redwood' + createHash('sha256').update(id).digest('hex').slice(0, 16);
-const metadata = { title, source_url: url, rovo_test: id };
+// With no external source URL, the installed connector links to the GoodMem console.
+const metadata = { title, rovo_test: id, rovo_test_version: 2 };
+
+function instanceUrl(input) {
+  const base = new URL(input);
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
+  if ((base.protocol !== 'https:' && !(loopback && base.protocol === 'http:')) ||
+      base.username || base.password || base.search || base.hash) throw new Error('Invalid GoodMem base URL.');
+  return base.href.replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+
+function consoleUrl(base, spaceId) {
+  return base + '/console/spaces/' + spaceId + '/memories#memory-details-' + id;
+}
 
 async function search() {
   console.log('Searching Rovo for ' + marker);
@@ -29,11 +42,16 @@ async function search() {
   const envelope = JSON.parse(stdout);
   const result = envelope.data ?? envelope;
   if (!Array.isArray(result.items)) throw new Error('Unrecognized TWG search response.');
-  if (!result.items.some(item => (item.title ?? item.name) === title && item.url === url)) {
+  const { GOODMEM_BASE_URL: base, GOODMEM_TEST_SPACE_ID: spaceId } = process.env;
+  const expectedUrls = [legacyUrl];
+  if (base && validId.test(spaceId ?? '')) expectedUrls.push(consoleUrl(instanceUrl(base), spaceId));
+  const match = result.items.find(item => (item.title ?? item.name) === title && expectedUrls.includes(item.url));
+  if (!match) {
     const note = result.resultInfo?.partial ? ' TWG reported partial coverage.' : '';
-    throw new Error('No exact title and source URL match.' + note + ' Check the same marker in the Rovo Search UI.');
+    throw new Error('No exact title and source URL match.' + note +
+      ' Verify GOODMEM_BASE_URL and GOODMEM_TEST_SPACE_ID, or check the marker in the Rovo Search UI.');
   }
-  console.log('PASS: Rovo returned ' + title + ' at ' + url);
+  console.log('PASS: Rovo returned ' + title + ' at ' + match.url);
 }
 
 async function sourceTest() {
@@ -41,11 +59,8 @@ async function sourceTest() {
   if (!GOODMEM_BASE_URL || !validId.test(spaceId ?? '') || !key) {
     throw new Error('Set GOODMEM_BASE_URL, GOODMEM_TEST_SPACE_ID and GOODMEM_API_KEY for a dedicated test space.');
   }
-  const base = new URL(GOODMEM_BASE_URL);
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
-  if ((base.protocol !== 'https:' && !(loopback && base.protocol === 'http:')) ||
-      base.username || base.password || base.search || base.hash) throw new Error('Invalid GoodMem base URL.');
-  const api = base.href.replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/memories';
+  const base = instanceUrl(GOODMEM_BASE_URL);
+  const api = base + '/v1/memories';
   const request = (path, method = 'GET', body) => fetch(api + path, {
     method, redirect: 'error', signal: AbortSignal.timeout(15_000),
     headers: { 'X-API-Key': key, 'Content-Type': 'application/json' },
@@ -55,8 +70,11 @@ async function sourceTest() {
     const response = await request('/' + id);
     if (!response.ok) throw new Error('GoodMem fixture read failed (HTTP ' + response.status + ').');
     const memory = await response.json();
-    if (memory.memoryId !== id || memory.spaceId !== spaceId || memory.metadata?.rovo_test !== id ||
-        memory.metadata.title !== title || memory.metadata.source_url !== url) {
+    const meta = memory.metadata;
+    const newFixture = meta?.rovo_test_version === 2 && meta.source_url === undefined;
+    const legacyFixture = meta?.rovo_test_version === undefined && meta?.source_url === legacyUrl;
+    if (memory.memoryId !== id || memory.spaceId !== spaceId || meta?.rovo_test !== id ||
+        meta.title !== title || !(newFixture || legacyFixture)) {
       throw new Error('This memory does not match the fixture in the configured test space.');
     }
     return memory;
@@ -77,7 +95,7 @@ async function sourceTest() {
     const memory = await check();
     if (memory.processingStatus === 'COMPLETED') {
       console.log('GoodMem completed the fixture. Rovo search marker: ' + marker);
-      console.log('Expected result: ' + title + '\n' + url);
+      console.log('Expected result: ' + title + '\n' + consoleUrl(base, spaceId));
       return;
     }
     if (memory.processingStatus === 'FAILED') throw new Error('GoodMem reported FAILED processing.');
