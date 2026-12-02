@@ -72,7 +72,10 @@ async function checkLifecycle(connectionId: string) {
     } else {
       assert.match(localId, /^[0-9a-f]{32}$/);
     }
-    assert.ok(await run(event), 'partial acceptance must request a retry');
+    const retry = await run(event);
+    assert.ok(retry, 'partial acceptance must request a retry');
+    // The hosted async wrapper measures the serialized retryData with Buffer.byteLength.
+    assert.equal(Buffer.byteLength(JSON.stringify(retry.retryOptions.retryData)), 2);
     assert.equal(await run(event), undefined);
     while (jobs.length) await run(jobs.shift()!);
     assert.equal(publish.mock.callCount(), 2);

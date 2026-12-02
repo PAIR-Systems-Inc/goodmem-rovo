@@ -91,17 +91,27 @@ function publisherFor(connectionId: string): Publisher {
   return {
     put: async objects => {
       const result = await graph.setObjects({ connectionId, objects });
-      if (!result.success || result.results?.rejected?.length) throw new GraphWriteError('publish');
+      if (!result.success || result.results?.rejected?.length) throw new GraphWriteError('publish', result);
+      console.info('Teamwork Graph accepted document batch', { submitted: objects.length, accepted: result.results?.accepted?.length });
     },
     remove: async externalIds => {
       const result = await graph.deleteObjectsByExternalId({ connectionId, objectType: 'atlassian:document', externalIds });
-      if (!result.success) throw new GraphWriteError('delete');
+      if (!result.success) throw new GraphWriteError('delete', result);
     }
   };
 }
 
 class GraphWriteError extends Error {
-  constructor(readonly operation: 'publish' | 'delete') { super('Teamwork Graph ' + operation + ' failed.'); }
+  readonly status?: number;
+  readonly traceId?: string;
+  readonly rejected?: number;
+  constructor(readonly operation: 'publish' | 'delete', result: types.BulkObjectResponse) {
+    super('Teamwork Graph ' + operation + ' failed.');
+    const error = result.originalError as { status?: unknown; traceId?: unknown } | undefined;
+    if (typeof error?.status === 'number') this.status = error.status;
+    if (typeof error?.traceId === 'string' && /^[a-f\d-]{16,64}$/i.test(error.traceId)) this.traceId = error.traceId;
+    this.rejected = result.results?.rejected?.length;
+  }
 }
 
 export async function hourly() { await queue.push({ body: { kind: 'discover' } }); }
@@ -154,8 +164,11 @@ export async function consume(event: AsyncEvent<Job>) {
     console.error('GoodMem sync step failed', {
       job: event.body.kind, connectionId: event.body.kind === 'scan' ? event.body.id : undefined,
       graphOperation: err instanceof GraphWriteError ? err.operation : undefined,
+      graphStatus: err instanceof GraphWriteError ? err.status : undefined,
+      graphTraceId: err instanceof GraphWriteError ? err.traceId : undefined,
+      rejected: err instanceof GraphWriteError ? err.rejected : undefined,
       goodmemStatus: err instanceof SourceError ? err.status : undefined
     });
-    return new InvocationError({ retryAfter: 60, retryReason: InvocationErrorCode.FUNCTION_RETRY_REQUEST });
+    return new InvocationError({ retryAfter: 60, retryReason: InvocationErrorCode.FUNCTION_RETRY_REQUEST, retryData: {} });
   }
 }

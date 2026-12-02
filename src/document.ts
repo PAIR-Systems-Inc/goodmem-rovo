@@ -24,7 +24,7 @@ export function documentFor(config: Config, memory: Memory, text: string): types
     updateSequenceNumber: memory.updatedAt,
     permissions: [{ accessControls: [{ principals: [{ type: 'ATLASSIAN_WORKSPACE' }] }] }],
     ...(summary ? { description: summary } : {}),
-    'atlassian:document': { type: { mimeType: memory.contentType.split(';')[0] },
+    'atlassian:document': { type: { category: 'DOCUMENT', mimeType: memory.contentType.split(';')[0] },
       content: { mimeType: 'text/plain', text: clip(text.trim() || summary || title || 'GoodMem memory') } }
   };
 }

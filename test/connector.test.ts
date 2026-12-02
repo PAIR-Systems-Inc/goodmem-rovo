@@ -59,6 +59,7 @@ test('opaque pagination creates workspace-visible documents, then edits, omissio
   const original = [...f.docs.values()][0];
   assert.equal(original.url, 'https://example.org/handbook');
   assert.equal(original['atlassian:document'].content.text, 'A test passage');
+  assert.equal(original['atlassian:document'].type.category, 'DOCUMENT');
   assert.deepEqual(original.permissions, [{ accessControls: [{ principals: [{ type: 'ATLASSIAN_WORKSPACE' }] }] }]);
   const changed = { ...memory, updatedAt: memory.updatedAt + 1, metadata: { title: 'Edited handbook' } };
   f.available.set(memory.memoryId, changed);
