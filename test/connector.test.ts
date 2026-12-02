@@ -10,6 +10,7 @@ const memory: Memory = { memoryId: '00000000-0000-4000-8000-000000000002', space
   processingStatus: 'COMPLETED', contentType: 'text/plain', createdAt: 1712016000000, updatedAt: 1712016000200,
   metadata: { title: 'Project handbook', source_url: 'https://example.org/handbook' } };
 const second = { ...memory, memoryId: '00000000-0000-4000-8000-000000000003' };
+const missingResource = () => Response.json({ status: 404, error: 'Resource not found', timestamp: Date.now() }, { status: 404 });
 
 function fixture() {
   const known = new Map<string, Entry>();
@@ -40,7 +41,7 @@ function fixture() {
       return Response.json(pages[u.searchParams.has('nextToken') ? 1 : 0]);
     }
     const m = available.get(u.pathname.split('/').pop()!);
-    return m ? Response.json(m) : new Response(null, { status: 404 });
+    return m ? Response.json(m) : missingResource();
   });
   const runStep = (p: Progress) => step(source, inventory, publisher, p);
   async function fullScan() {
@@ -110,10 +111,21 @@ test('an expired source cursor restarts the listing and a missing space removes 
   const p = await f.runStep(begin('v1'));
   const staleCursor = new GoodMem(config, async () => new Response(null, { status: 400 }));
   assert.notEqual((await step(staleCursor, f.inventory, f.publisher, p)).scan, p.scan);
-  const missing = new GoodMem(config, async () => new Response(null, { status: 404 }));
+  const missing = new GoodMem(config, async () => missingResource());
   const sweep = await step(missing, f.inventory, f.publisher, p);
   assert.equal((await step(missing, f.inventory, f.publisher, sweep)).phase, 'idle');
   assert.equal(f.docs.size, 0);
+});
+
+test('a gateway 404 cannot erase a space or an individual search result', async () => {
+  const f = fixture();
+  await f.fullScan();
+  const gateway = new GoodMem(config, async () => new Response('Route unavailable', { status: 404 }));
+  await assert.rejects(step(gateway, f.inventory, f.publisher, begin('v1')), SourceError);
+  f.setPages([{ memories: [] }]);
+  const prune = await f.runStep(begin('v1'));
+  await assert.rejects(step(gateway, f.inventory, f.publisher, prune), SourceError);
+  assert.equal(f.docs.size, 2);
 });
 
 test('pruning waits for delete acknowledgement and preserves the next inventory cursor', async () => {

@@ -29,7 +29,7 @@ export async function step(source: GoodMem, inventory: Inventory, graph: Publish
     let page;
     try { page = await source.list(state.cursor); }
     catch (err) {
-      if (err instanceof SourceError && err.status === 404) {
+      if (err instanceof SourceError && err.status === 404 && err.confirmedResourceError) {
         // A deleted space has no remaining visible memories, including earlier pages.
         return { ...state, phase: 'prune', cursor: undefined, spaceGone: true };
       }

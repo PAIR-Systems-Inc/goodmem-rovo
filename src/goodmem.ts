@@ -34,7 +34,9 @@ export function scopeId(config: Config): string {
 }
 
 export class SourceError extends Error {
-  constructor(readonly status: number) { super('GoodMem request failed (HTTP ' + status + ').'); }
+  constructor(readonly status: number, readonly confirmedResourceError = false) {
+    super('GoodMem request failed (HTTP ' + status + ').');
+  }
 }
 
 function isMemory(value: unknown): value is Memory {
@@ -53,7 +55,18 @@ export class GoodMem {
       headers: { 'X-API-Key': this.config.apiKey, ...headers }, redirect: 'error',
       signal: AbortSignal.timeout(15_000)
     });
-    if (!response.ok) throw new SourceError(response.status);
+    if (!response.ok) {
+      // Gate destructive reconciliation on GoodMem's REST error envelope. A proxy
+      // can also return 403/404 while the source space and its documents still exist.
+      let confirmed = false;
+      if ((response.status === 403 || response.status === 404) &&
+          response.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+        const error = await response.json().catch(() => null);
+        confirmed = error?.status === response.status && typeof error.error === 'string' &&
+          Number.isFinite(error.timestamp);
+      }
+      throw new SourceError(response.status, confirmed);
+    }
     return response;
   }
 
@@ -78,7 +91,7 @@ export class GoodMem {
       if (!isMemory(memory) || memory.memoryId !== memoryId) throw new Error('Invalid GoodMem memory.');
       return memory.spaceId.toLowerCase() === this.config.spaceId && memory.processingStatus === 'COMPLETED';
     } catch (err) {
-      if (err instanceof SourceError && (err.status === 403 || err.status === 404)) return false;
+      if (err instanceof SourceError && err.confirmedResourceError) return false;
       throw err;
     }
   }
@@ -101,7 +114,7 @@ export class GoodMem {
       return new TextDecoder().decode(bytes).replace(/\uFFFD$/, '');
     } catch (err) {
       // Reference-only and empty memories can lack an inline content resource.
-      if (err instanceof SourceError && (err.status === 404 || err.status === 416)) return '';
+      if (err instanceof SourceError && (err.status === 416 || (err.status === 404 && err.confirmedResourceError))) return '';
       throw err;
     }
   }

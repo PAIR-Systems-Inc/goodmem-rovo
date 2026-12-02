@@ -67,6 +67,7 @@ permissions:
   external:
     fetch:
       backend:
+        - address: 'https://*.app.goodmem.ai'
         - address: 'https://*.cloud.goodmem.ai'
 app:
   runtime:

@@ -18,7 +18,7 @@ npm run forge -- login
 npm run forge -- register "GoodMem for Rovo"
 ```
 
-The Forge command downloads Atlassian's CLI on first use. Registration writes your app ID to the local, git-ignored `manifest.yml`. Keep this file for subsequent deployments. For a self-hosted instance or a hostname outside `*.cloud.goodmem.ai`, add its exact HTTPS origin under `permissions.external.fetch.backend` in that file before deploying.
+The Forge command downloads Atlassian's CLI on first use. Registration writes your app ID to the local, git-ignored `manifest.yml`. Keep this file for subsequent deployments. The template permits GoodMem Cloud instance hosts under `*.app.goodmem.ai` and `*.cloud.goodmem.ai`. For other hosts, add the exact HTTPS origin under `permissions.external.fetch.backend` before deploying. If you already registered the app, merge template permission updates into your local manifest and preserve its app ID.
 
 ```sh
 npm run forge -- lint
@@ -53,9 +53,15 @@ The connector takes the title from `metadata.title`, `filename`, `name`, or the 
 
 ## Verify a deployment
 
-Use a dedicated shared test space. Create a text memory with a unique sentence, a title and a source URL. Confirm the title and sentence appear in Rovo, and the result opens that URL. Edit the title or add a second memory, then delete the first one. Confirm the next scan and Rovo indexing reflect both changes. Check Forge logs for sync failures with `npm run forge -- logs --environment development`.
+Use a dedicated GoodMem test space. Set `GOODMEM_BASE_URL`, `GOODMEM_TEST_SPACE_ID`, and `GOODMEM_API_KEY` locally for the test operator. This key needs permission to create, read and delete the synthetic fixture. The installed connector keeps its own read-only key.
 
-`npm run check` type-checks the app, validates the registration template using Atlassian's manifest validator, and exercises the connector lifecycle, partial writes, pagination and deletion with simulated Forge services. The source read and deletion paths have also been exercised against a disposable GoodMem v1.0.343 server. Live Rovo visibility requires a deployed app and a connected Jira site.
+1. Run `npm run test:rovo -- seed`. It creates one text memory and waits for GoodMem to report completion. Save the printed UUID and body-only search marker. Seeding before connecting the space lets the initial scan pick up the fixture immediately.
+2. Install the app on the demo site's Jira product and connect the space in Atlassian Administration. For an existing connection, allow time for the hourly scan and Atlassian indexing.
+3. In **Rovo Search**, enter the printed marker. Confirm the exact title and source URL from the seed output. In **Rovo Chat**, ask “What is the verification word for [exact fixture title]?” and check the answer and citation.
+4. For a command-line check, sign in to the same site with Atlassian's TWG CLI as a workspace user. Run `npm run test:rovo -- search <uuid>`. It queries the live Rovo search service and passes only when a result has both the expected title and URL. Set `TWG_SITE` to select the site or `TWG_BIN` to use a specific CLI executable. A missing result or incomplete coverage is inconclusive. [TWG CLI setup](https://developer.atlassian.com/platform/teamwork-graph/twg-cli/getting-started/installation/)
+5. Run `npm run test:rovo -- cleanup <uuid>`. It checks the fixture's identity and space before deleting it in GoodMem. After the next successful scan and index refresh, check in Rovo that the previously observed result disappears. Inspect worker errors with `npm run forge -- logs --environment development`.
+
+`npm run check` runs type, manifest and simulated-service checks. `npm run test:bundle` invokes the pinned Forge deployment compiler, downloads Atlassian's runtime and checks that every manifest handler loads from the resulting bundle. Neither command needs an Atlassian account. The live search check requires an authenticated site and a connected GoodMem space.
 
 ## License
 
