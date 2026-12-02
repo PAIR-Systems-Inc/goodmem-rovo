@@ -1,0 +1,5 @@
+node_modules/
+manifest.yml
+.env
+.env.*
+*.tsbuildinfo

@@ -1,0 +1,32 @@
+{
+  "name": "goodmem-rovo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An Atlassian Forge connector for finding GoodMem memories in Rovo Search and Chat",
+  "license": "Apache-2.0",
+  "repository": "github:PAIR-Systems-Inc/goodmem-rovo",
+  "overrides": {
+    "@forge/manifest": { "glob": "14.0.7" }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "forge": "npm exec --yes --package=@forge/cli@16.0.0 -- forge",
+    "build": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts",
+    "check": "npm run build && npm test"
+  },
+  "dependencies": {
+    "@forge/api": "8.5.1",
+    "@forge/events": "3.0.11",
+    "@forge/kvs": "2.1.3",
+    "@forge/teamwork-graph": "5.4.1"
+  },
+  "devDependencies": {
+    "@forge/manifest": "13.9.1",
+    "@types/node": "22.20.7",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,73 @@
+modules:
+  graph:connector:
+    - key: goodmem
+      name: GoodMem
+      documentationLink: https://github.com/PAIR-Systems-Inc/goodmem-rovo#readme
+      icons:
+        light: https://goodmem.ai/goodmem-logo-48.png
+        dark: https://goodmem.ai/goodmem-logo-48.png
+      objectTypes:
+        - atlassian:document
+      capabilities:
+        replicatesPermissions: false
+        syncFidelity: mirror
+        supportsIncrementalSync: false
+      datasource:
+        formConfiguration:
+          instructions:
+            - Select a GoodMem space whose contents may be read by everyone in this Atlassian workspace. Rovo indexes a copy with workspace-wide visibility.
+            - Provide a read-only GoodMem API key with list access to that space and read access to its memories.
+          form:
+            - key: goodmemSettings
+              type: header
+              title: GoodMem space
+              description: Eligible memories in this space will be searchable by the whole Atlassian workspace.
+              properties:
+                - key: instanceUrl
+                  type: string
+                  label: GoodMem instance URL
+                  isRequired: true
+                - key: spaceId
+                  type: string
+                  label: GoodMem space UUID
+                  isRequired: true
+                - key: apiKey
+                  type: string
+                  label: Read-only GoodMem API key
+                  isSensitive: true
+                  isRequired: true
+          validateConnection:
+            function: validate
+        onConnectionChange:
+          function: connection-change
+  scheduledTrigger:
+    - key: hourly-sync
+      function: discover
+      interval: hour
+  consumer:
+    - key: sync-consumer
+      queue: goodmem-sync
+      function: sync-worker
+  function:
+    - key: validate
+      handler: index.validateConnection
+    - key: connection-change
+      handler: index.onConnectionChange
+    - key: discover
+      handler: index.hourly
+    - key: sync-worker
+      handler: index.consume
+      timeoutSeconds: 180
+permissions:
+  scopes:
+    - storage:app
+    - read:object:jira
+    - write:object:jira
+    - delete:object:jira
+  external:
+    fetch:
+      backend:
+        - address: 'https://*.cloud.goodmem.ai'
+app:
+  runtime:
+    name: nodejs22.x
