@@ -1,6 +1,6 @@
 # GoodMem for Rovo
 
-Find GoodMem memories in Atlassian Rovo Search and ask Rovo Chat questions about them. This open-source Forge app publishes a document to Teamwork Graph for each completed memory the connector can read in a selected GoodMem space. Rovo indexes and ranks the published documents.
+Find GoodMem memories in Atlassian Rovo Search. This open-source Forge app publishes a document to Teamwork Graph for each completed memory the connector can read in a selected GoodMem space. Rovo indexes and ranks the published documents.
 
 **Choose a space you can share with the entire Atlassian workspace.** Everyone in the workspace can search the published copy. The connector uses a GoodMem service credential and assigns workspace-wide access to each document. GoodMem user permissions and permissions on the original source link still govern direct access to those systems.
 
@@ -53,11 +53,13 @@ The connector takes the title from `metadata.title`, `filename`, `name`, or the 
 
 ## Verify a deployment
 
+In a live Jira Cloud test on December 2, 2026, Teamwork Graph reported the test document as `INDEXED`. A Rovo search for a word unique to the memory body returned the **GoodMem Document** as the top result and showed the word in its preview. The AI overview for that query attributed the word to unrelated Confluence attachments. To test whether Rovo Chat can answer from the document, use the title-only question below and check its citation.
+
 Use a dedicated GoodMem test space. Set `GOODMEM_BASE_URL`, `GOODMEM_TEST_SPACE_ID`, and `GOODMEM_API_KEY` locally for the test operator. This key needs permission to create, read and delete the synthetic fixture. The installed connector keeps its own read-only key.
 
 1. Run `npm run test:rovo -- seed`. It creates one text memory and waits for GoodMem to report completion. Save the printed UUID and body-only search marker. Seeding before connecting the space lets the initial scan pick up the fixture immediately.
 2. Install the app on the demo site's Jira product and connect the space in Atlassian Administration. For an existing connection, allow time for the hourly scan and Atlassian indexing.
-3. In **Rovo Search**, enter the printed marker. Confirm the exact title and source URL from the seed output. In **Rovo Chat**, ask “What is the verification word for [exact fixture title]?” and check the answer and citation.
+3. In **Rovo Search**, enter the printed marker. Confirm the exact title and source URL from the seed output. In a fresh **Rovo Chat**, ask “What verification word is written in [exact fixture title]? Cite the document.” The chat check passes when the answer gives the marker and cites the GoodMem document.
 4. For a command-line check, sign in to the same site with Atlassian's TWG CLI as a workspace user. Run `npm run test:rovo -- search <uuid>`. It queries the live Rovo search service and passes only when a result has both the expected title and URL. Set `TWG_SITE` to select the site or `TWG_BIN` to use a specific CLI executable. A missing result or incomplete coverage is inconclusive. [TWG CLI setup](https://developer.atlassian.com/platform/teamwork-graph/twg-cli/getting-started/installation/)
 5. Run `npm run test:rovo -- cleanup <uuid>`. It checks the fixture's identity and space before deleting it in GoodMem. After the next successful scan and index refresh, check in Rovo that the previously observed result disappears. Inspect worker errors with `npm run forge -- logs --environment development`.
 
