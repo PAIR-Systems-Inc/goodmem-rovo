@@ -16,7 +16,12 @@ test('validation reports invalid credentials safely and makes no changes', async
   assert.deepEqual(r, { success: false, reasonCode: 'INVALID_CREDENTIALS', message: 'GoodMem rejected the API key.' });
 });
 
-test('Forge lifecycle installs, retries a rejection, finishes, schedules discovery, and disconnects', async () => {
+for (const connectionId of [id, 'data-source:connection-for/goodmem']) {
+  test('Forge lifecycle preserves the graph ID ' + connectionId + ' through sync and disconnect', () =>
+    checkLifecycle(connectionId));
+}
+
+async function checkLifecycle(connectionId: string) {
   const data = new Map<string, unknown>();
   const secrets = new Map<string, unknown>();
   const jobs: Parameters<typeof consume>[0]['body'][] = [];
@@ -44,29 +49,43 @@ test('Forge lifecycle installs, retries a rejection, finishes, schedules discove
   const memory = { memoryId: id, spaceId: id, processingStatus: 'COMPLETED', contentType: 'text/plain', createdAt: 1, updatedAt: 2 };
   mock.method(GoodMem.prototype, 'list', async () => ({ memories: [memory] }));
   mock.method(GoodMem.prototype, 'text', async () => 'Synthetic corpus');
-  const publish = mock.method(graph, 'setObjects', async () => ({ success: true, results: { rejected: [] } }));
+  const publish = mock.method(graph, 'setObjects', async (request: {connectionId?: string}) => {
+    assert.equal(request.connectionId, connectionId);
+    return { success: true, results: { rejected: [] } };
+  });
   publish.mock.mockImplementationOnce(async () => ({ success: true, results: { rejected: [{
     key: { entityType: 'atlassian:document', entityId: { id } }, errors: [{ key: 'id', message: 'fixture' }]
   }] } }));
   const run = (body: typeof jobs[number]) => consume({ body, queueName: 'goodmem-sync', jobId: 'fixture', eventId: 'fixture' });
   try {
     assert.deepEqual(await validateConnection({ body: {configProperties: fields} }), {success:true});
-    await onConnectionChange({ action:'CREATED', connectionId:id, configProperties:fields });
+    const change = { action:'CREATED' as const, connectionId, configProperties:fields };
+    await onConnectionChange(connectionId === id ? change : {body: JSON.stringify(change)});
     const event = jobs.shift()!;
+    assert.ok(event.kind === 'scan');
+    const localId = event.id;
+    if (connectionId === id) {
+      assert.equal(localId, id);
+      // A configuration persisted before opaque-ID support must still sync.
+      const oldConfig = secrets.get('credentials:' + id) as Record<string, unknown>;
+      delete oldConfig.connectionId;
+    } else {
+      assert.match(localId, /^[0-9a-f]{32}$/);
+    }
     assert.ok(await run(event), 'partial acceptance must request a retry');
     assert.equal(await run(event), undefined);
     while (jobs.length) await run(jobs.shift()!);
     assert.equal(publish.mock.callCount(), 2);
-    assert.equal((data.get('checkpoint:' + id) as {phase:string}).phase, 'idle');
+    assert.equal((data.get('checkpoint:' + localId) as {phase:string}).phase, 'idle');
     assert.ok(!JSON.stringify([...data]).includes(fields.apiKey));
     await hourly();
     await run(jobs.shift()!);
-    assert.deepEqual(jobs.shift(), {kind:'scan', id});
-    await onConnectionChange({ body:{ action:'DELETED', connectionId:id } });
+    assert.deepEqual(jobs.shift(), {kind:'scan', id:localId});
+    await onConnectionChange({ body:{ action:'DELETED', connectionId } });
     while (jobs.length) await run(jobs.shift()!);
     assert.equal(secrets.size, 0);
     assert.equal(data.size, 0);
   } finally {
     mock.restoreAll();
   }
-});
+}

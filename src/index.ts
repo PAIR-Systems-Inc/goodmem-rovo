@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fetch } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { Queue, InvocationError, InvocationErrorCode, type AsyncEvent } from '@forge/events';
@@ -8,22 +8,32 @@ import { begin, step, type Entry, type Inventory, type Progress, type Publisher 
 
 type Form = Record<string, unknown>;
 type Change = { action: 'CREATED' | 'UPDATED' | 'DELETED'; connectionId: string; configProperties?: Form };
-type Payload<T> = T | { body: T };
+type Payload<T> = T | { body: T | string };
 type Job = { kind: 'scan'; id: string } | { kind: 'discover'; cursor?: string };
-type Connection = Config & { revision: string };
+type Connection = Config & { revision: string; connectionId?: string };
 const queue = new Queue<Job>({ key: 'goodmem-sync' });
 const registry = 'connection:';
 const secret = (id: string) => 'credentials:' + id;
 const checkpoint = (id: string) => 'checkpoint:' + id;
-const unwrap = <T extends object>(input: Payload<T>): T => 'body' in input ? input.body : input;
+function unwrap<T extends object>(input: Payload<T>): T {
+  if (!('body' in input)) return input;
+  if (typeof input.body !== 'string') return input.body;
+  try {
+    return JSON.parse(input.body);
+  } catch {
+    throw new Error('Invalid JSON in connector event body.');
+  }
+}
 
 export async function validateConnection(event: Payload<{ configProperties: Form }>): Promise<types.ValidateConnectionResponse> {
   try {
     const config = configFrom(unwrap(event).configProperties);
     await new GoodMem(config, fetch).list(undefined, 1);
+    console.info('GoodMem connection validated');
     return { success: true };
   } catch (err) {
     const status = err instanceof SourceError ? err.status : undefined;
+    console.warn('GoodMem connection validation failed', { goodmemStatus: status });
     if (status === 401) return { success: false, reasonCode: 'INVALID_CREDENTIALS', message: 'GoodMem rejected the API key.' };
     if (status === 403) return { success: false, reasonCode: 'INSUFFICIENT_PERMISSIONS', message: 'The API key cannot list memories in this GoodMem space.' };
     return { success: false, reasonCode: 'INVALID_CONFIGURATION', message: 'Unable to read the space. Check the instance URL, Forge egress permission, space UUID, and key.' };
@@ -36,19 +46,26 @@ function enqueue(id: string) {
 
 export async function onConnectionChange(event: Payload<Change>) {
   const change = unwrap(event);
-  const id = change.connectionId;
-  if (!uuid.test(id)) throw new Error('Invalid connector connection ID.');
+  const connectionId = change?.connectionId;
+  if (typeof connectionId !== 'string' || !connectionId.trim()) {
+    throw new Error('Missing string connectionId in Forge connection event (body type: ' +
+      typeof change + ', action type: ' + typeof change?.action + ', ID type: ' + typeof connectionId + ').');
+  }
+  // Existing UUID-based installations keep their storage and queue keys. Other
+  // platform IDs are opaque and can contain characters unsuitable for those keys.
+  const id = uuid.test(connectionId) ? connectionId : createHash('sha256').update(connectionId).digest('hex').slice(0, 32);
   if (change.action === 'DELETED') {
     await kvs.set(registry + id, 'deleted');
     await kvs.deleteSecret(secret(id));
   } else if (change.action === 'CREATED' || change.action === 'UPDATED') {
     const config = configFrom(change.configProperties ?? {});
-    await kvs.setSecret(secret(id), { ...config, revision: randomUUID() });
+    await kvs.setSecret(secret(id), { ...config, revision: randomUUID(), connectionId });
     await kvs.set(registry + id, 'active');
   } else {
     throw new Error('Unknown connection event.');
   }
   await enqueue(id);
+  console.info('GoodMem connection change queued', { action: change.action, key: id });
   return { success: true };
 }
 
@@ -121,10 +138,11 @@ async function scan(id: string) {
     state = begin(config.revision);
     await kvs.set(checkpoint(id), state);
   }
-  const next = await step(new GoodMem(config, fetch), inventory, publisherFor(id), state);
+  const next = await step(new GoodMem(config, fetch), inventory, publisherFor(config.connectionId ?? id), state);
   // Omit undefined optional fields, which Forge KVS does not accept.
   await kvs.set(checkpoint(id), JSON.parse(JSON.stringify(next)));
   if (next.phase !== 'idle') await enqueue(id);
+  else console.info('GoodMem scan completed', { key: id });
 }
 
 export async function consume(event: AsyncEvent<Job>) {
