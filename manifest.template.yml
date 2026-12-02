@@ -2,7 +2,6 @@ modules:
   graph:connector:
     - key: goodmem
       name: GoodMem
-      documentationLink: https://github.com/PAIR-Systems-Inc/goodmem-rovo#readme
       icons:
         light: https://goodmem.ai/goodmem-logo-48.png
         dark: https://goodmem.ai/goodmem-logo-48.png
